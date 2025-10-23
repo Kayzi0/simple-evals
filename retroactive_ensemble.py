@@ -20,6 +20,7 @@ from pathlib import Path
 from collections import defaultdict
 from typing import Literal
 from datetime import datetime
+from json_repair import repair_json
 import sys
 
 # Try to import from the existing codebase
@@ -59,7 +60,7 @@ def extract_prediction_from_convo(convo: list[dict]) -> bool | None:
         return None
 
     content = last_message.get("content", "")
-
+    content = repair_json(content)
     # Try to parse as JSON
     try:
         data = json.loads(content)
@@ -277,7 +278,7 @@ def save_results(
     output_dir: str,
 ):
     """Save ensemble results to files."""
-    output_path = Path(output_dir)
+    output_path = Path("simple-evals") / Path(output_dir)
     output_path.mkdir(parents=True, exist_ok=True)
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
