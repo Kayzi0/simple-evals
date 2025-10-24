@@ -14,7 +14,11 @@ from pathlib import Path
 import blobfile as bf
 
 from . import common
-from .healthbench_eval import GRADER_TEMPLATE, parse_json_to_dict
+from .healthbench_eval import (
+    GRADER_TEMPLATE,
+    parse_json_to_dict,
+    sanitize_grading_response,
+)
 from .types_eval import Eval, EvalResult, SamplerBase, SingleEvalResult
 
 INPUT_PATH = (
@@ -92,7 +96,10 @@ class HealthBenchMetaEval(Eval):
                 actual_queried_grader_convo = (
                     sampler_response.actual_queried_message_list
                 )
-                grading_response_dict = parse_json_to_dict(response_text)
+                response_clean = sanitize_grading_response(response_text)
+                grading_response_dict = parse_json_to_dict(
+                    response_clean or response_text
+                )
                 if "criteria_met" in grading_response_dict:
                     label = grading_response_dict["criteria_met"]
                     if label is True or label is False:

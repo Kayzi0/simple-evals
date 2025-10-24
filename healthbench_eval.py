@@ -24,7 +24,7 @@ from typing import Literal
 import blobfile as bf
 import numpy as np
 import pandas as pd
-
+from json_repair import repair_json
 from . import common
 from .sampler.chat_completion_sampler import (
     OPENAI_SYSTEM_MESSAGE_API,
@@ -99,12 +99,37 @@ HEALTHBENCH_HTML_JINJA = (
 def parse_json_to_dict(json_string: str) -> dict:
     # Remove markdown-style ```json``` markers if present
     json_cleaned = re.sub(r"^```json\s*|\s*```$", "", json_string.strip())
-
+    json_cleaned = repair_json(json_cleaned)
     try:
         return json.loads(json_cleaned)
     except json.JSONDecodeError as e:
         print(f"JSON decoding failed: {e}")
         return {}
+
+
+def sanitize_grading_response(text: str) -> str | None:
+    """
+    Constrains model output to just the valid json, if the json exists.
+    Matches either a fenced markdown ```json { ... } ``` block or a plain JSON object
+    that contains the required "explanation" and "criteria_met" fields.
+    """
+    # Capture a JSON object containing "explanation": "..." and "criteria_met": true/false
+    object_pattern = r"""(
+        \{\s*
+        "explanation"\s*:\s*"(?:(?:\\.)|[^"\\])*"\s*,\s*
+        "criteria_met"\s*:\s*(?:true|false)
+        \s*\}
+    )"""
+
+    fenced_pattern = r"""```json\s*""" + object_pattern + r"""\s*```"""
+
+    for pattern in (fenced_pattern, object_pattern):
+        match = re.search(pattern, text, re.IGNORECASE | re.DOTALL | re.VERBOSE)
+        if match:
+            # return the JSON object (without fences) trimmed of surrounding whitespace
+            return match.group(1).strip()
+
+    return None
 
 
 class RubricItem:
@@ -377,22 +402,6 @@ class HealthBenchEval(Eval):
         # construct and grade the sample
         convo_with_response = prompt + [dict(content=response_text, role="assistant")]
 
-        def sanitize_grading_response(text: str) -> str | None:
-            """
-            Constrains model output to just the valid json, if the json exists. Helps with models that generate
-            correct responses, but have a hard time constraining the output to just the valid json.
-            """
-            pattern = r"""
-                ```json\s*                       # opening markdown code block
-                \{\s*                            # opening brace {
-                "explanation"\s*:\s*"[^"]*",\s* # "explanation": "...",
-                "criteria_met"\s*:\s*(true|false) # "criteria_met": true/false
-                \s*\}                            # closing brace }
-                \s*```                           # closing markdown code block
-            """
-            match = re.search(pattern, text, re.IGNORECASE | re.VERBOSE)
-            return match.group(0) if match else None
-
         def grade_rubric_item(rubric_item: RubricItem) -> tuple[dict, int]:
             convo_str = "\n\n".join(
                 [f"{m['role']}: {m['content']}" for m in convo_with_response]
@@ -417,6 +426,7 @@ class HealthBenchEval(Eval):
                 retries += 1
                 print("Grading failed due to bad JSON output, retrying...")
 
+            print(grading_response_dict)
             return grading_response_dict, retries
 
         grading_results_with_retries = common.map_with_progress(
